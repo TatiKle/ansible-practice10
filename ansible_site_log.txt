@@ -1,0 +1,387 @@
+Практика 10. Лог команд (15.12.2026)
+
+Управляющая машина: облачная Ubuntu 24.04, ansible core 2.16.3
+Сервер web1: Ubuntu 24.04 в контейнере на этой же машине, ssh 127.0.0.1, пользователь deploy, sudo с паролем
+nginx на сервере уже стоял (ставила как в 9 практике)
+
+=== Шаг 1-2. Файлы, шаблоны и переменные ===
+$ ls -R
+.:
+inventory.ini  playbook.yml  templates
+
+./templates:
+index.html.j2  nginx.conf.j2
+$ cat inventory.ini
+[webservers]
+web1 ansible_host=127.0.0.1 ansible_user=deploy
+$ cat playbook.yml
+---
+- name: Настраиваем сайт на nginx
+  hosts: webservers
+  become: true
+
+  vars:
+    app_name: "Weather App"
+    root_dir: /var/www/weather
+    nginx_port: 8080
+
+  tasks:
+    - name: Создаем каталог сайта
+      ansible.builtin.file:
+        path: "{{ root_dir }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: "0755"
+
+    - name: Делаем страницу из шаблона
+      ansible.builtin.template:
+        src: templates/index.html.j2
+        dest: "{{ root_dir }}/index.html"
+        owner: www-data
+        group: www-data
+        mode: "0644"
+
+    - name: Делаем конфиг nginx из шаблона
+      ansible.builtin.template:
+        src: templates/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        mode: "0644"
+
+    - name: Перечитываем конфиг nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+$ cat templates/index.html.j2
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>{{ app_name }}</title>
+</head>
+<body>
+  <h1>{{ app_name }}</h1>
+  <p>Эту страницу сделал Ansible из шаблона</p>
+  <p>Порт: {{ nginx_port }}</p>
+  <p>Каталог: {{ root_dir }}</p>
+</body>
+</html>
+$ cat templates/nginx.conf.j2
+user www-data;
+worker_processes auto;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 768;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    sendfile on;
+
+    access_log /var/log/nginx/access.log;
+    error_log /var/log/nginx/error.log;
+
+    server {
+        listen {{ nginx_port }};
+        server_name _;
+
+        root {{ root_dir }};
+        index index.html;
+
+        location / {
+            try_files $uri $uri/ =404;
+        }
+    }
+}
+=== Шаг 4. Проверка синтаксиса ===
+$ ansible-playbook -i inventory.ini playbook.yml --syntax-check
+
+playbook: playbook.yml
+=== Шаг 4. Что изменится (--check --diff) ===
+$ ansible-playbook -i inventory.ini playbook.yml --check --diff -K
+BECOME password: 
+
+PLAY [Настраиваем сайт на nginx] ***********************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [web1]
+
+TASK [Создаем каталог сайта] ***************************************************
+--- before
++++ after
+@@ -1,4 +1,4 @@
+ {
+     "path": "/var/www/weather",
+-    "state": "absent"
++    "state": "directory"
+ }
+
+changed: [web1]
+
+TASK [Делаем страницу из шаблона] **********************************************
+--- before
++++ after: /root/.ansible/tmp/ansible-local-9535xbp_a7zt/tmpwr2ghbgy/index.html.j2
+@@ -0,0 +1,13 @@
++<!DOCTYPE html>
++<html lang="ru">
++<head>
++  <meta charset="utf-8">
++  <title>Weather App</title>
++</head>
++<body>
++  <h1>Weather App</h1>
++  <p>Эту страницу сделал Ansible из шаблона</p>
++  <p>Порт: 8080</p>
++  <p>Каталог: /var/www/weather</p>
++</body>
++</html>
+
+changed: [web1]
+
+TASK [Делаем конфиг nginx из шаблона] ******************************************
+--- before: /etc/nginx/nginx.conf
++++ after: /root/.ansible/tmp/ansible-local-9535xbp_a7zt/tmpvee5m3zb/nginx.conf.j2
+@@ -1,83 +1,28 @@
+ user www-data;
+ worker_processes auto;
+ pid /run/nginx.pid;
+-error_log /var/log/nginx/error.log;
+-include /etc/nginx/modules-enabled/*.conf;
+ 
+ events {
+-	worker_connections 768;
+-	# multi_accept on;
++    worker_connections 768;
+ }
+ 
+ http {
++    include /etc/nginx/mime.types;
++    default_type application/octet-stream;
++    sendfile on;
+ 
+-	##
+-	# Basic Settings
+-	##
++    access_log /var/log/nginx/access.log;
++    error_log /var/log/nginx/error.log;
+ 
+-	sendfile on;
+-	tcp_nopush on;
+-	types_hash_max_size 2048;
+-	# server_tokens off;
++    server {
++        listen 8080;
++        server_name _;
+ 
+-	# server_names_hash_bucket_size 64;
+-	# server_name_in_redirect off;
++        root /var/www/weather;
++        index index.html;
+ 
+-	include /etc/nginx/mime.types;
+-	default_type application/octet-stream;
+-
+-	##
+-	# SSL Settings
+-	##
+-
+-	ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3; # Dropping SSLv3, ref: POODLE
+-	ssl_prefer_server_ciphers on;
+-
+-	##
+-	# Logging Settings
+-	##
+-
+-	access_log /var/log/nginx/access.log;
+-
+-	##
+-	# Gzip Settings
+-	##
+-
+-	gzip on;
+-
+-	# gzip_vary on;
+-	# gzip_proxied any;
+-	# gzip_comp_level 6;
+-	# gzip_buffers 16 8k;
+-	# gzip_http_version 1.1;
+-	# gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
+-
+-	##
+-	# Virtual Host Configs
+-	##
+-
+-	include /etc/nginx/conf.d/*.conf;
+-	include /etc/nginx/sites-enabled/*;
++        location / {
++            try_files $uri $uri/ =404;
++        }
++    }
+ }
+-
+-
+-#mail {
+-#	# See sample authentication script at:
+-#	# http://wiki.nginx.org/ImapAuthenticateWithApachePhpScript
+-#
+-#	# auth_http localhost/auth.php;
+-#	# pop3_capabilities "TOP" "USER";
+-#	# imap_capabilities "IMAP4rev1" "UIDPLUS";
+-#
+-#	server {
+-#		listen     localhost:110;
+-#		protocol   pop3;
+-#		proxy      on;
+-#	}
+-#
+-#	server {
+-#		listen     localhost:143;
+-#		protocol   imap;
+-#		proxy      on;
+-#	}
+-#}
+
+changed: [web1]
+
+TASK [Перечитываем конфиг nginx] ***********************************************
+changed: [web1]
+
+PLAY RECAP *********************************************************************
+web1                       : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+=== Шаг 4. Применяю плейбук ===
+$ ansible-playbook -i inventory.ini playbook.yml -K
+BECOME password: 
+
+PLAY [Настраиваем сайт на nginx] ***********************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [web1]
+
+TASK [Создаем каталог сайта] ***************************************************
+changed: [web1]
+
+TASK [Делаем страницу из шаблона] **********************************************
+changed: [web1]
+
+TASK [Делаем конфиг nginx из шаблона] ******************************************
+changed: [web1]
+
+TASK [Перечитываем конфиг nginx] ***********************************************
+changed: [web1]
+
+PLAY RECAP *********************************************************************
+web1                       : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+=== Шаг 4. Открываю страницу ===
+$ ssh deploy@127.0.0.1 systemctl is-active nginx
+active
+$ ssh deploy@127.0.0.1 ls -ld /var/www/weather
+drwxr-xr-x 2 www-data www-data 4096 Dec 15 16:29 /var/www/weather
+$ curl http://127.0.0.1:8080
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Weather App</title>
+</head>
+<body>
+  <h1>Weather App</h1>
+  <p>Эту страницу сделал Ansible из шаблона</p>
+  <p>Порт: 8080</p>
+  <p>Каталог: /var/www/weather</p>
+</body>
+</html>
+=== Шаг 5. Меняю название сайта и порт ===
+$ grep -A3 vars: playbook.yml
+  vars:
+    app_name: "Второе название"
+    root_dir: /var/www/weather
+    nginx_port: 8081
+=== Шаг 5. Применяю плейбук с новыми значениями ===
+$ ansible-playbook -i inventory.ini playbook.yml -K
+BECOME password: 
+
+PLAY [Настраиваем сайт на nginx] ***********************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [web1]
+
+TASK [Создаем каталог сайта] ***************************************************
+ok: [web1]
+
+TASK [Делаем страницу из шаблона] **********************************************
+changed: [web1]
+
+TASK [Делаем конфиг nginx из шаблона] ******************************************
+changed: [web1]
+
+TASK [Перечитываем конфиг nginx] ***********************************************
+changed: [web1]
+
+PLAY RECAP *********************************************************************
+web1                       : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+=== Шаг 5. Проверка через SSH-туннель ===
+$ ssh -f -N -L 9000:localhost:8081 deploy@127.0.0.1
+$ curl http://localhost:9000
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Второе название</title>
+</head>
+<body>
+  <h1>Второе название</h1>
+  <p>Эту страницу сделал Ansible из шаблона</p>
+  <p>Порт: 8081</p>
+  <p>Каталог: /var/www/weather</p>
+</body>
+</html>
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:9000
+200
+=== Старый порт 8080 больше не работает ===
+$ curl http://127.0.0.1:8080
+curl: (7) Failed to connect to 127.0.0.1 port 8080 after 0 ms: Couldn't connect to server
+=== Шаг 6. Сохраняю в git ===
+$ git init
+Initialized empty Git repository in /root/ansible-practice10/.git/
+$ git add inventory.ini playbook.yml templates/
+$ git commit -m 'сайт на nginx через шаблоны и переменные'
+[main (root-commit) fb141f1] сайт на nginx через шаблоны и переменные
+ 4 files changed, 80 insertions(+)
+ create mode 100644 inventory.ini
+ create mode 100644 playbook.yml
+ create mode 100644 templates/index.html.j2
+ create mode 100644 templates/nginx.conf.j2
+$ git log --oneline
+fb141f1 (HEAD -> main) сайт на nginx через шаблоны и переменные
+$ git ls-files
+inventory.ini
+playbook.yml
+templates/index.html.j2
+templates/nginx.conf.j2
+=== Шаг 6. Повторный запуск без изменений ===
+$ ansible-playbook -i inventory.ini playbook.yml -K
+BECOME password: 
+
+PLAY [Настраиваем сайт на nginx] ***********************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [web1]
+
+TASK [Создаем каталог сайта] ***************************************************
+ok: [web1]
+
+TASK [Делаем страницу из шаблона] **********************************************
+ok: [web1]
+
+TASK [Делаем конфиг nginx из шаблона] ******************************************
+ok: [web1]
+
+TASK [Перечитываем конфиг nginx] ***********************************************
+changed: [web1]
+
+PLAY RECAP *********************************************************************
+web1                       : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+$ curl -s http://localhost:9000 | grep h1
+  <h1>Второе название</h1>
