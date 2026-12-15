@@ -1,0 +1,37 @@
+---
+- name: Настраиваем сайт на nginx
+  hosts: webservers
+  become: true
+
+  vars:
+    app_name: "Второе название"
+    root_dir: /var/www/weather
+    nginx_port: 8081
+
+  tasks:
+    - name: Создаем каталог сайта
+      ansible.builtin.file:
+        path: "{{ root_dir }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: "0755"
+
+    - name: Делаем страницу из шаблона
+      ansible.builtin.template:
+        src: templates/index.html.j2
+        dest: "{{ root_dir }}/index.html"
+        owner: www-data
+        group: www-data
+        mode: "0644"
+
+    - name: Делаем конфиг nginx из шаблона
+      ansible.builtin.template:
+        src: templates/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        mode: "0644"
+
+    - name: Перечитываем конфиг nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
